@@ -2,7 +2,7 @@
 /**
  * Plugin Name: UA YouTube Channel
  * Description: Displays and synchronizes videos from a YouTube channel using a shortcode.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Author: UAServer
  * Author URI: https://uaserver.pp.ua/
  * Text Domain: ua-youtube-channel
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class UA_YouTube_Channel {
-	const VERSION = '1.0.1';
+	const VERSION = '1.0.2';
 	const OPTION  = 'uaytc_settings';
 	const CACHE   = 'uaytc_videos';
 
@@ -188,17 +188,46 @@ final class UA_YouTube_Channel {
 		if ( ! $uploads ) {
 			return new WP_Error( 'uaytc_uploads_missing', __( 'Не вдалося знайти список завантажених відео каналу.', 'ua-youtube-channel' ) );
 		}
+
+		// Try YouTube's returned uploads playlist first, then the documented UC -> UU fallback.
+		$playlist_ids = array( $uploads );
+		$derived_uploads = 'UU' . substr( $channel_id, 2 );
+		if ( 0 === strpos( $channel_id, 'UC' ) && $derived_uploads !== $uploads ) {
+			$playlist_ids[] = $derived_uploads;
+		}
+		$first_page_data = null;
+		foreach ( array_unique( $playlist_ids ) as $playlist_id ) {
+			$first_page_data = $this->api_get(
+				'playlistItems',
+				array( 'part' => 'snippet,contentDetails', 'playlistId' => $playlist_id, 'maxResults' => 50 ),
+				$s['api_key']
+			);
+			if ( ! is_wp_error( $first_page_data ) ) {
+				$uploads = $playlist_id;
+				break;
+			}
+		}
+		if ( is_wp_error( $first_page_data ) ) {
+			return $first_page_data;
+		}
+
 		$videos = array();
 		$page_token = '';
 		$pages = 0;
+		$use_first_page = true;
 		do {
-			$params = array( 'part' => 'snippet,contentDetails', 'playlistId' => $uploads, 'maxResults' => 50 );
-			if ( $page_token ) {
-				$params['pageToken'] = $page_token;
-			}
-			$data = $this->api_get( 'playlistItems', $params, $s['api_key'] );
-			if ( is_wp_error( $data ) ) {
-				return $data;
+			if ( $use_first_page ) {
+				$data = $first_page_data;
+				$use_first_page = false;
+			} else {
+				$params = array( 'part' => 'snippet,contentDetails', 'playlistId' => $uploads, 'maxResults' => 50 );
+				if ( $page_token ) {
+					$params['pageToken'] = $page_token;
+				}
+				$data = $this->api_get( 'playlistItems', $params, $s['api_key'] );
+				if ( is_wp_error( $data ) ) {
+					return $data;
+				}
 			}
 			foreach ( (array) $data['items'] as $item ) {
 				$snippet = isset( $item['snippet'] ) ? $item['snippet'] : array();
