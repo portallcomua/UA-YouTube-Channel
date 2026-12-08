@@ -26,12 +26,12 @@ jobs:
           name: ua-youtube-channel
           path: ua-youtube-channel.zip
           if-no-files-found: error
-      - name: Publish version 1.0.3 release
+      - name: Publish version 1.0.4 release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.0.3
+          RELEASE_TAG: v1.0.4
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" ua-youtube-channel.zip --target main --title "UA YouTube Channel 1.0.3" --generate-notes
+            gh release create "$RELEASE_TAG" ua-youtube-channel.zip --target main --title "UA YouTube Channel 1.0.4" --generate-notes
           fi
