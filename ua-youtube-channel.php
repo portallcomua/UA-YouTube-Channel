@@ -2,7 +2,7 @@
 /**
  * Plugin Name: UA YouTube Channel
  * Description: Displays and synchronizes videos from a YouTube channel using a shortcode.
- * Version: 1.0.4
+ * Version: 1.0.5
  * Author: UAServer
  * Author URI: https://uaserver.pp.ua/
  * Text Domain: ua-youtube-channel
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class UA_YouTube_Channel {
-	const VERSION = '1.0.3';
+	const VERSION = '1.0.5';
 	const OPTION  = 'uaytc_settings';
 	const CACHE   = 'uaytc_videos';
 
@@ -147,53 +147,6 @@ final class UA_YouTube_Channel {
 		return $data;
 	}
 
-
-	private function get_videos_from_feed( $channel_id, $cache_hours ) {
-		if ( ! function_exists( 'fetch_feed' ) ) {
-			require_once ABSPATH . WPINC . '/feed.php';
-		}
-		$feed_url = add_query_arg( 'channel_id', $channel_id, 'https://www.youtube.com/feeds/videos.xml' );
-		$feed = fetch_feed( $feed_url );
-		if ( is_wp_error( $feed ) ) {
-			return $feed;
-		}
-		$items = $feed->get_items( 0, 15 );
-		$videos = array();
-		foreach ( (array) $items as $item ) {
-			$video_id = '';
-			$feed_id = $item->get_id();
-			if ( preg_match( '~yt:video:([a-zA-Z0-9_-]{11})~', $feed_id, $match ) ) {
-				$video_id = $match[1];
-			} else {
-				$permalink = $item->get_permalink();
-				$query = wp_parse_url( $permalink, PHP_URL_QUERY );
-				if ( $query ) {
-					parse_str( $query, $query_args );
-					if ( ! empty( $query_args['v'] ) && preg_match( '~^[a-zA-Z0-9_-]{11}$~', $query_args['v'] ) ) {
-						$video_id = $query_args['v'];
-					}
-				}
-			}
-			if ( ! $video_id ) {
-				continue;
-			}
-			$description = $item->get_description();
-			$videos[] = array(
-				'id' => sanitize_text_field( $video_id ),
-				'title' => sanitize_text_field( $item->get_title() ),
-				'url' => 'https://www.youtube.com/watch?v=' . rawurlencode( $video_id ),
-				'thumbnail' => 'https://i.ytimg.com/vi/' . rawurlencode( $video_id ) . '/hqdefault.jpg',
-				'description' => sanitize_textarea_field( wp_strip_all_tags( (string) $description ) ),
-				'date' => $item->get_date( 'Y-m-d' ) ? $item->get_date( 'Y-m-d' ) : '',
-				'source' => 'rss',
-			);
-		}
-		if ( ! empty( $videos ) ) {
-			set_transient( self::CACHE, $videos, HOUR_IN_SECONDS * max( 1, absint( $cache_hours ) ) );
-		}
-		return $videos;
-	}
-
 	private function get_channel_id( $url, $api_key ) {
 		$params = array( 'part' => 'id' );
 		if ( preg_match( '~youtube\\.com/channel/(UC[a-zA-Z0-9_-]{20,})~', $url, $m ) ) {
@@ -259,11 +212,6 @@ final class UA_YouTube_Channel {
 			}
 		}
 		if ( is_wp_error( $first_page_data ) ) {
-			// YouTube RSS can still expose recent public uploads when the API uploads playlist is unavailable.
-			$rss_videos = $this->get_videos_from_feed( $channel_id, $s['cache_hours'] );
-			if ( ! is_wp_error( $rss_videos ) && ! empty( $rss_videos ) ) {
-				return $rss_videos;
-			}
 			$diagnostic = sprintf(
 				/* translators: 1: channel ID, 2: playlist IDs tried, 3: YouTube API error. */
 				__( 'Не вдалося отримати відео. Channel ID: %1$s. Перевірені playlist ID: %2$s. Відповідь YouTube: %3$s', 'ua-youtube-channel' ),
@@ -350,11 +298,7 @@ final class UA_YouTube_Channel {
 		$columns = max( 1, min( 6, absint( $atts['columns'] ) ) );
 		wp_enqueue_style( 'uaytc-style' );
 		wp_enqueue_script( 'uaytc-script' );
-		$out = '';
-		if ( ! empty( $videos[0]['source'] ) && 'rss' === $videos[0]['source'] ) {
-			$out .= '<p class="uaytc-source-note">' . esc_html__( 'Показано останні публічні відео через резервний RSS-канал YouTube. Повний архів стане доступним, коли YouTube API надасть доступ до списку завантажень.', 'ua-youtube-channel' ) . '</p>';
-		}
-		$out .= '<div class="uaytc-list' . ( 'row' === $layout ? ' uaytc-row' : '' ) . '" style="--uaytc-cols:' . esc_attr( $columns ) . '">';
+		$out = '<div class="uaytc-list' . ( 'row' === $layout ? ' uaytc-row' : '' ) . '" style="--uaytc-cols:' . esc_attr( $columns ) . '">';
 		foreach ( $visible as $video ) {
 			$out .= '<article class="uaytc-card">';
 			$out .= '<button type="button" class="uaytc-thumb" data-video="' . esc_attr( $video['id'] ) . '" data-title="' . esc_attr( $video['title'] ) . '" aria-label="' . esc_attr( sprintf( __( 'Відтворити відео: %s', 'ua-youtube-channel' ), $video['title'] ) ) . '"><img loading="lazy" decoding="async" src="' . esc_url( $video['thumbnail'] ) . '" alt="' . esc_attr( $video['title'] ) . '"><span class="uaytc-play" aria-hidden="true">▶</span></button>';
