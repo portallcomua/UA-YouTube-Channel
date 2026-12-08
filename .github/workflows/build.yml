@@ -26,12 +26,12 @@ jobs:
           name: ua-youtube-channel
           path: ua-youtube-channel.zip
           if-no-files-found: error
-      - name: Publish version 1.0.4 release
+      - name: Publish release matching plugin version
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.0.4
+          RELEASE_TAG: v$(grep -m1 '^ *\* Version:' ua-youtube-channel.php | sed -E 's/.*Version: *([^ ]+).*/\1/')
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" ua-youtube-channel.zip --target main --title "UA YouTube Channel 1.0.4" --generate-notes
+            gh release create "$RELEASE_TAG" ua-youtube-channel.zip --target main --title "UA YouTube Channel ${RELEASE_TAG#v}" --generate-notes
           fi
