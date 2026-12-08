@@ -2,7 +2,7 @@
 /**
  * Plugin Name: UA YouTube Channel
  * Description: Displays and synchronizes videos from a YouTube channel using a shortcode.
- * Version: 1.0.2
+ * Version: 1.0.3
  * Author: UAServer
  * Author URI: https://uaserver.pp.ua/
  * Text Domain: ua-youtube-channel
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class UA_YouTube_Channel {
-	const VERSION = '1.0.2';
+	const VERSION = '1.0.3';
 	const OPTION  = 'uaytc_settings';
 	const CACHE   = 'uaytc_videos';
 
@@ -138,6 +138,10 @@ final class UA_YouTube_Channel {
 		$data = json_decode( wp_remote_retrieve_body( $response ), true );
 		if ( 200 !== $code || ! is_array( $data ) ) {
 			$message = isset( $data['error']['message'] ) ? $data['error']['message'] : __( 'YouTube API повернув помилку.', 'ua-youtube-channel' );
+			$reason = isset( $data['error']['errors'][0]['reason'] ) ? $data['error']['errors'][0]['reason'] : '';
+			if ( $reason ) {
+				$message .= ' [' . sanitize_text_field( $reason ) . ']';
+			}
 			return new WP_Error( 'uaytc_api_error', $message );
 		}
 		return $data;
@@ -208,7 +212,14 @@ final class UA_YouTube_Channel {
 			}
 		}
 		if ( is_wp_error( $first_page_data ) ) {
-			return $first_page_data;
+			$diagnostic = sprintf(
+				/* translators: 1: channel ID, 2: playlist IDs tried, 3: YouTube API error. */
+				__( 'Не вдалося отримати відео. Channel ID: %1$s. Перевірені playlist ID: %2$s. Відповідь YouTube: %3$s', 'ua-youtube-channel' ),
+				sanitize_text_field( $channel_id ),
+				sanitize_text_field( implode( ', ', $playlist_ids ) ),
+				$first_page_data->get_error_message()
+			);
+			return new WP_Error( 'uaytc_playlist_lookup_failed', $diagnostic );
 		}
 
 		$videos = array();
