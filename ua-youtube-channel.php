@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: UA YouTube Channel
- * Description: Automatically displays videos from a public YouTube channel using a shortcode. No YouTube API key required.
- * Version: 1.0.0
+ * Description: Displays and synchronizes videos from a YouTube channel using a shortcode.
+ * Version: 1.0.1
  * Author: UAServer
  * Author URI: https://uaserver.pp.ua/
  * Text Domain: ua-youtube-channel
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class UA_YouTube_Channel {
-	const VERSION = '1.0.0';
+	const VERSION = '1.0.1';
 	const OPTION  = 'uaytc_settings';
 	const CACHE   = 'uaytc_videos';
 
@@ -29,6 +29,7 @@ final class UA_YouTube_Channel {
 	public static function defaults() {
 		return array(
 			'channel_url'   => '',
+			'api_key'       => '',
 			'layout'        => 'grid',
 			'columns'       => 3,
 			'per_page'      => 12,
@@ -66,6 +67,7 @@ final class UA_YouTube_Channel {
 			$url = '';
 		}
 		$out['channel_url'] = $url;
+		$out['api_key'] = isset( $input['api_key'] ) ? sanitize_text_field( $input['api_key'] ) : '';
 		$out['layout'] = ( isset( $input['layout'] ) && 'row' === $input['layout'] ) ? 'row' : 'grid';
 		$out['columns'] = isset( $input['columns'] ) ? max( 1, min( 6, absint( $input['columns'] ) ) ) : $defaults['columns'];
 		$out['per_page'] = isset( $input['per_page'] ) ? max( 1, min( 100, absint( $input['per_page'] ) ) ) : $defaults['per_page'];
@@ -86,12 +88,13 @@ final class UA_YouTube_Channel {
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'UA YouTube Channel', 'ua-youtube-channel' ); ?></h1>
-			<p><?php esc_html_e( 'Вкажіть публічний YouTube-канал. Плагін отримуватиме його відео автоматично через відкриту RSS-стрічку — API-ключ не потрібен.', 'ua-youtube-channel' ); ?></p>
+			<p><?php esc_html_e( 'Вкажіть публічний YouTube-канал і ключ YouTube Data API. Плагін синхронізує до 500 останніх відео каналу; окремі сторінки для відео не створюються.', 'ua-youtube-channel' ); ?></p>
 			<form method="post" action="options.php">
 				<?php settings_fields( 'uaytc_settings_group' ); ?>
 				<table class="form-table" role="presentation">
 					<tr><th scope="row"><label for="uaytc_channel_url"><?php esc_html_e( 'Посилання на канал', 'ua-youtube-channel' ); ?></label></th>
 						<td><input id="uaytc_channel_url" class="regular-text" type="url" name="<?php echo esc_attr( self::OPTION ); ?>[channel_url]" value="<?php echo esc_attr( $s['channel_url'] ); ?>" placeholder="https://www.youtube.com/@bookmarketppua" required></td></tr>
+					<tr><th scope="row"><label for="uaytc_api_key"><?php esc_html_e( 'YouTube API Key', 'ua-youtube-channel' ); ?></label></th><td><input id="uaytc_api_key" class="regular-text" type="password" autocomplete="new-password" name="<?php echo esc_attr( self::OPTION ); ?>[api_key]" value="<?php echo esc_attr( $s['api_key'] ); ?>"><p class="description"><?php esc_html_e( 'Потрібен для отримання повного списку відео. Створюється в Google Cloud Console для YouTube Data API v3.', 'ua-youtube-channel' ); ?></p></td></tr>
 					<tr><th scope="row"><?php esc_html_e( 'Вигляд', 'ua-youtube-channel' ); ?></th>
 						<td><select name="<?php echo esc_attr( self::OPTION ); ?>[layout]"><option value="grid" <?php selected( $s['layout'], 'grid' ); ?>><?php esc_html_e( 'Колонки (сітка)', 'ua-youtube-channel' ); ?></option><option value="row" <?php selected( $s['layout'], 'row' ); ?>><?php esc_html_e( 'Один горизонтальний рядок', 'ua-youtube-channel' ); ?></option></select></td></tr>
 					<tr><th scope="row"><label for="uaytc_columns"><?php esc_html_e( 'Кількість колонок', 'ua-youtube-channel' ); ?></label></th><td><input id="uaytc_columns" type="number" min="1" max="6" name="<?php echo esc_attr( self::OPTION ); ?>[columns]" value="<?php echo esc_attr( $s['columns'] ); ?>"> <span class="description"><?php esc_html_e( 'Для вигляду «Колонки». На телефоні автоматично адаптується.', 'ua-youtube-channel' ); ?></span></td></tr>
@@ -124,31 +127,41 @@ final class UA_YouTube_Channel {
 		exit;
 	}
 
-	private function resolve_channel_id( $url ) {
-		if ( preg_match( '~youtube\.com/channel/(UC[a-zA-Z0-9_-]{20,})~', $url, $m ) ) {
-			return $m[1];
+	private function api_get( $endpoint, $params, $api_key ) {
+		$params['key'] = $api_key;
+		$url = add_query_arg( $params, 'https://www.googleapis.com/youtube/v3/' . $endpoint );
+		$response = wp_remote_get( $url, array( 'timeout' => 25 ) );
+		if ( is_wp_error( $response ) ) {
+			return $response;
 		}
-		$response = wp_remote_get( $url, array(
-			'timeout' => 15,
-			'redirection' => 3,
-			'user-agent' => 'Mozilla/5.0 (compatible; UAYouTubeChannel/1.0; WordPress)',
-		) );
-		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
-			return '';
+		$code = wp_remote_retrieve_response_code( $response );
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( 200 !== $code || ! is_array( $data ) ) {
+			$message = isset( $data['error']['message'] ) ? $data['error']['message'] : __( 'YouTube API повернув помилку.', 'ua-youtube-channel' );
+			return new WP_Error( 'uaytc_api_error', $message );
 		}
-		$html = wp_remote_retrieve_body( $response );
-		$patterns = array(
-			'~"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{20,})"~',
-			'~"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{20,})"~',
-			'~itemprop=["\']channelId["\']\s+content=["\'](UC[a-zA-Z0-9_-]{20,})["\']~i',
-			'~/channel/(UC[a-zA-Z0-9_-]{20,})~',
-		);
-		foreach ( $patterns as $pattern ) {
-			if ( preg_match( $pattern, $html, $m ) ) {
-				return $m[1];
-			}
+		return $data;
+	}
+
+	private function get_channel_id( $url, $api_key ) {
+		$params = array( 'part' => 'id' );
+		if ( preg_match( '~youtube\\.com/channel/(UC[a-zA-Z0-9_-]{20,})~', $url, $m ) ) {
+			$params['id'] = $m[1];
+		} elseif ( preg_match( '~youtube\\.com/@([^/?]+)~', $url, $m ) ) {
+			$params['forHandle'] = rawurlencode( $m[1] );
+		} elseif ( preg_match( '~youtube\\.com/user/([^/?]+)~', $url, $m ) ) {
+			$params['forUsername'] = $m[1];
+		} else {
+			return new WP_Error( 'uaytc_bad_url', __( 'Підтримуються посилання youtube.com/@handle та youtube.com/channel/ID.', 'ua-youtube-channel' ) );
 		}
-		return '';
+		$data = $this->api_get( 'channels', $params, $api_key );
+		if ( is_wp_error( $data ) ) {
+			return $data;
+		}
+		if ( empty( $data['items'][0]['id'] ) ) {
+			return new WP_Error( 'uaytc_channel_not_found', __( 'YouTube-канал не знайдено. Перевірте посилання.', 'ua-youtube-channel' ) );
+		}
+		return $data['items'][0]['id'];
 	}
 
 	private function get_videos( $force = false ) {
@@ -160,33 +173,56 @@ final class UA_YouTube_Channel {
 		if ( empty( $s['channel_url'] ) ) {
 			return new WP_Error( 'uaytc_no_channel', __( 'Спочатку вкажіть посилання на YouTube-канал у налаштуваннях плагіна.', 'ua-youtube-channel' ) );
 		}
-		require_once ABSPATH . WPINC . '/feed.php';
-		$channel_id = $this->resolve_channel_id( $s['channel_url'] );
-		if ( ! $channel_id ) {
-			return new WP_Error( 'uaytc_channel_id', __( 'Не вдалося визначити ID каналу. Перевірте посилання та доступність каналу.', 'ua-youtube-channel' ) );
+		if ( empty( $s['api_key'] ) ) {
+			return new WP_Error( 'uaytc_no_key', __( 'Додайте YouTube API Key у налаштуваннях. Без нього YouTube не надає повний архів відео каналу.', 'ua-youtube-channel' ) );
 		}
-		$feed = fetch_feed( 'https://www.youtube.com/feeds/videos.xml?channel_id=' . rawurlencode( $channel_id ) );
-		if ( is_wp_error( $feed ) ) {
-			return $feed;
+		$channel_id = $this->get_channel_id( $s['channel_url'], $s['api_key'] );
+		if ( is_wp_error( $channel_id ) ) {
+			return $channel_id;
 		}
-		$items = $feed->get_items( 0, 500 );
+		$channel = $this->api_get( 'channels', array( 'part' => 'contentDetails', 'id' => $channel_id ), $s['api_key'] );
+		if ( is_wp_error( $channel ) ) {
+			return $channel;
+		}
+		$uploads = isset( $channel['items'][0]['contentDetails']['relatedPlaylists']['uploads'] ) ? $channel['items'][0]['contentDetails']['relatedPlaylists']['uploads'] : '';
+		if ( ! $uploads ) {
+			return new WP_Error( 'uaytc_uploads_missing', __( 'Не вдалося знайти список завантажених відео каналу.', 'ua-youtube-channel' ) );
+		}
 		$videos = array();
-		foreach ( $items as $item ) {
-			$link = $item->get_link();
-			if ( ! preg_match( '~(?:v=|youtu\.be/)([a-zA-Z0-9_-]{11})~', $link, $match ) ) {
-				continue;
+		$page_token = '';
+		$pages = 0;
+		do {
+			$params = array( 'part' => 'snippet,contentDetails', 'playlistId' => $uploads, 'maxResults' => 50 );
+			if ( $page_token ) {
+				$params['pageToken'] = $page_token;
 			}
-			$id = $match[1];
-			$description = wp_strip_all_tags( html_entity_decode( $item->get_description(), ENT_QUOTES, get_bloginfo( 'charset' ) ) );
-			$videos[] = array(
-				'id' => $id,
-				'title' => sanitize_text_field( $item->get_title() ),
-				'url' => 'https://www.youtube.com/watch?v=' . $id,
-				'thumbnail' => 'https://i.ytimg.com/vi/' . $id . '/hqdefault.jpg',
-				'description' => sanitize_text_field( $description ),
-				'date' => $item->get_date( 'Y-m-d' ),
-			);
-		}
+			$data = $this->api_get( 'playlistItems', $params, $s['api_key'] );
+			if ( is_wp_error( $data ) ) {
+				return $data;
+			}
+			foreach ( (array) $data['items'] as $item ) {
+				$snippet = isset( $item['snippet'] ) ? $item['snippet'] : array();
+				$id = isset( $item['contentDetails']['videoId'] ) ? $item['contentDetails']['videoId'] : '';
+				if ( ! $id || empty( $snippet['title'] ) || 'Private video' === $snippet['title'] || 'Deleted video' === $snippet['title'] ) {
+					continue;
+				}
+				$thumbs = isset( $snippet['thumbnails'] ) ? $snippet['thumbnails'] : array();
+				$thumb = isset( $thumbs['high']['url'] ) ? $thumbs['high']['url'] : ( isset( $thumbs['medium']['url'] ) ? $thumbs['medium']['url'] : 'https://i.ytimg.com/vi/' . $id . '/hqdefault.jpg' );
+				$videos[] = array(
+					'id' => sanitize_text_field( $id ),
+					'title' => sanitize_text_field( $snippet['title'] ),
+					'url' => 'https://www.youtube.com/watch?v=' . rawurlencode( $id ),
+					'thumbnail' => esc_url_raw( $thumb ),
+					'description' => isset( $snippet['description'] ) ? sanitize_textarea_field( $snippet['description'] ) : '',
+					'date' => isset( $snippet['publishedAt'] ) ? substr( $snippet['publishedAt'], 0, 10 ) : '',
+				);
+				if ( count( $videos ) >= 500 ) {
+					break;
+				}
+			}
+			$page_token = isset( $data['nextPageToken'] ) ? $data['nextPageToken'] : '';
+			$pages++;
+		} while ( $page_token && $pages < 10 && count( $videos ) < 500 );
 		set_transient( self::CACHE, $videos, HOUR_IN_SECONDS * absint( $s['cache_hours'] ) );
 		return $videos;
 	}
