@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(grep -m1 '^ *\\* Version:' ua-youtube-channel.php | sed -E 's/.*Version: *([^ ]+).*/\\1/')
+          VERSION=$(awk '/Version:/ {print $3; exit}' ua-youtube-channel.php)
           RELEASE_TAG="v$VERSION"
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" ua-youtube-channel.zip --target main --title "UA YouTube Channel $VERSION" --generate-notes
