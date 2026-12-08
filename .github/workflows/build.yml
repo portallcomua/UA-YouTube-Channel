@@ -1,0 +1,33 @@
+name: Build plugin
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PHP syntax
+        run: php -l ua-youtube-channel.php
+      - name: Build plugin ZIP
+        run: |
+          mkdir -p dist/ua-youtube-channel
+          cp ua-youtube-channel.php readme.md dist/ua-youtube-channel/
+          cd dist
+          zip -r ../ua-youtube-channel.zip ua-youtube-channel
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ua-youtube-channel
+          path: ua-youtube-channel.zip
+          if-no-files-found: error
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" ua-youtube-channel.zip --title "UA YouTube Channel ${GITHUB_REF_NAME}" --generate-notes
