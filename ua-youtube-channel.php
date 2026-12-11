@@ -1,6 +1,7 @@
 <?php
 /**
  * Plugin Name: UA YouTube Channel
+ * Update URI: https://github.com/portallcomua/UA-YouTube-Channel
  * Description: Відображає та синхронізує відео з YouTube-каналу, публічних плейлистів (включно з каналами без власних завантажень), RSS-потоків і відкритих джерел екранізацій відомих книг українською мовою.
  * Version: 2.0.0
  * Author: UAServer (Enhanced)
@@ -796,3 +797,5 @@ final class UA_YouTube_Channel {
 }
 
 new UA_YouTube_Channel();
+require_once __DIR__ . '/ua-repo-updater.php';
+new UA_Repo_Updater( __FILE__, 'portallcomua/UA-YouTube-Channel', 'ua-youtube-channel', '2.0.0', 'ua-youtube-channel.zip', 'UA YouTube Channel' );
